@@ -1,0 +1,21 @@
+{
+  "pair": {
+    "Category means only": "{}",
+    "Linear regression (OLS)": "{}",
+    "Ridge": "{\"alpha\": 5623.413251903491}",
+    "Lasso": "{\"alpha\": 0.006812920690579608}",
+    "Lasso + category interactions": "{\"alpha\": 0.005623413251903491}",
+    "PCR": "{\"M\": 4}",
+    "Random forest": "{\"max_features\": 0.1, \"min_samples_leaf\": 1}",
+    "Boosting": "{\"n_estimators\": 1000, \"max_depth\": 4, \"learning_rate\": 0.01}"
+  },
+  "store": {
+    "Mean only": "{}",
+    "Linear regression (OLS)": "{}",
+    "Ridge": "{\"alpha\": 10.0}",
+    "Lasso": "{\"alpha\": 0.006528521141127847}",
+    "PCR": "{\"M\": 4}",
+    "Random forest": "{\"max_features\": 0.33, \"min_samples_leaf\": 1}",
+    "Boosting": "{\"n_estimators\": 100, \"max_depth\": 2, \"learning_rate\": 0.03}"
+  }
+}

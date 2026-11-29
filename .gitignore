@@ -1,0 +1,19 @@
+# Raw Kilts Center downloads (~1 GB). Get them from the link in README.md.
+data/raw/
+# Unzipped customer count file (97 MB); recreate with the unzip step in README.md.
+data/work/ccount.dta
+
+# Old logs from the very first (crashed) first-stage run and the pre-split pipeline
+data/processed/parts/*.log
+results/run_log.txt
+
+# Python / Quarto / OS clutter
+__pycache__/
+*.pyc
+.venv/
+report/*.quarto_ipynb
+report/report_files/
+report/*.tex
+report/*.log
+.quarto/
+.DS_Store

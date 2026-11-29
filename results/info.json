@@ -1,0 +1,18 @@
+{
+  "pairs_first_stage": 2588,
+  "pairs_after_filter": 2569,
+  "pairs_with_features": 2311,
+  "stores": 83,
+  "categories": 28,
+  "n_features": 42,
+  "train_stores": 66,
+  "test_stores": 17,
+  "train_pairs": 1836,
+  "test_pairs": 475,
+  "lasso_int_nonzero": 116,
+  "store_index_sd_train": 0.12701265597341146,
+  "store_index_mean_se_train": 0.01630228256291298,
+  "store_index_reliability": 0.9835258567761546,
+  "pair_test_noise_rmse": 0.08583340482518191,
+  "pair_test_total_rmse_about_category_means": 0.2387067080784314
+}

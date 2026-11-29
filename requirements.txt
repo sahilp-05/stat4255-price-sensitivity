@@ -1,0 +1,12 @@
+# Python packages needed to reproduce the analysis and render the report.
+# Minimum versions are set by features the code uses:
+#   scikit-learn >= 1.6 : GroupKFold(shuffle=True, random_state=...)
+#   pandas >= 2.2       : DataFrameGroupBy.apply(..., include_groups=False)
+# Tested with: numpy 2.5.3, pandas 3.0.6, scikit-learn 1.9.1, matplotlib 3.11.2
+numpy>=1.26
+pandas>=2.2
+scikit-learn>=1.6
+matplotlib>=3.8
+# needed by Quarto to run the report's Python cells
+jupyter
+pyyaml

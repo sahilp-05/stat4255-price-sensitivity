@@ -1,0 +1,17 @@
+[pair] Category means only              cv=0.2200 (0.0051) {}
+[pair] Linear regression (OLS)          cv=0.2385 (0.0160) {}
+[pair] Ridge                            cv=0.1951 (0.0034) {'alpha': np.float64(5623.413251903491)}
+[pair] Lasso                            cv=0.1930 (0.0035) {'alpha': np.float64(0.006812920690579608)}
+[pair] Lasso + category interactions    cv=0.1803 (0.0039) {'alpha': np.float64(0.005623413251903491)}
+[pair] PCR                              cv=0.1970 (0.0037) {'M': 4}
+[pair] Random forest                    cv=0.1885 (0.0045) {'max_features': 0.1, 'min_samples_leaf': 1}
+[pair] Boosting                         cv=0.1909 (0.0042) {'n_estimators': 1000, 'max_depth': 4, 'learning_rate': 0.01}
+[store] Mean only                    cv=0.1279 (0.0041) {}
+[store] Linear regression (OLS)      cv=0.1269 (0.0065) {}
+[store] Ridge                        cv=0.0828 (0.0042) {'alpha': np.float64(10.0)}
+[store] Lasso                        cv=0.0766 (0.0036) {'alpha': np.float64(0.006528521141127847)}
+[store] PCR                          cv=0.0857 (0.0043) {'M': 4}
+[store] Random forest                cv=0.0878 (0.0037) {'max_features': 0.33, 'min_samples_leaf': 1}
+[store] Boosting                     cv=0.0944 (0.0039) {'n_estimators': 100, 'max_depth': 2, 'learning_rate': 0.03}
+Tuning done; selected models frozen in results/selected_models.json.
+Now run 04_evaluate_test.py ONCE to score the test stores.

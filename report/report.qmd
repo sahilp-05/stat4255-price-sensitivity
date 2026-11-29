@@ -1,0 +1,746 @@
+---
+title: "Predicting Supermarket Price Sensitivity in Chicago"
+subtitle: "STAT 4255: Introduction to Statistical Learning - Course Project Report"
+author:
+  - Jacob Schlessel
+  - Sahil Patel
+date: "2026-12-16"
+date-format: long
+format:
+  pdf:
+    documentclass: article
+    fontsize: 11pt
+    geometry: margin=1in
+    linestretch: 1
+    number-sections: true
+    colorlinks: true
+    linkcolor: "black"
+    urlcolor: "blue"
+    citecolor: "black"
+    toc: false
+    fig-pos: "htb"
+    tbl-cap-location: top
+    fig-cap-location: bottom
+    keep-tex: false
+    include-in-header:
+      text: |
+        \usepackage{booktabs}
+        \usepackage{float}
+        \usepackage{microtype}
+        \usepackage[labelfont=bf]{caption}
+        \usepackage{fancyhdr}
+        \pagestyle{fancy}
+        \fancyhf{}
+        \fancyhead[L]{STAT 4255 Course Project}
+        \fancyhead[R]{Schlessel \& Patel}
+        \fancyfoot[C]{\thepage}
+        \renewcommand{\headrulewidth}{0.4pt}
+        \fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\thepage}\renewcommand{\headrulewidth}{0pt}}
+        \setlength{\parskip}{0.45em}
+        \setlength{\parindent}{0pt}
+        \usepackage{fvextra}
+        \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,breaksymbolleft={\tiny$\hookrightarrow$},commandchars=\\\{\}}
+bibliography: references.bib
+csl-hanging-indent: true
+link-citations: true
+jupyter: stat4255
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{python}
+#| label: setup
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from IPython.display import Markdown
+
+ROOT = Path('..')
+RES, DATA = ROOT / 'results', ROOT / 'data' / 'processed'
+info = json.load(open(RES / 'info.json'))
+log = pd.read_csv(DATA / 'first_stage_log.csv')
+el_all = pd.read_csv(DATA / 'elasticities.csv')
+pairs = pd.read_csv(RES / 'analysis_pairs.csv')
+pair_cmp = pd.read_csv(RES / 'pair_model_comparison.csv')
+store_cmp = pd.read_csv(RES / 'store_model_comparison.csv')
+sidx = pd.read_csv(RES / 'store_index.csv')
+pair_pred = pd.read_csv(RES / 'pair_test_predictions.csv')
+store_pred = pd.read_csv(RES / 'store_test_predictions.csv')
+store_lasso = pd.read_csv(RES / 'store_lasso_coefs.csv', index_col=0)['coef']
+pair_lasso = pd.read_csv(RES / 'pair_lasso_coefs.csv', index_col=0)['coef']
+demo = pd.read_stata(ROOT / 'data' / 'work' / 'demo.dta')
+
+# plotting style (blue = main series, orange = highlight, grays = context)
+BLUE, ORANGE, GRAY, INK = '#2a78d6', '#eb6834', '#8a8984', '#52514e'
+plt.rcParams.update({
+    'font.size': 9, 'axes.titlesize': 9.5, 'axes.labelsize': 9,
+    'axes.edgecolor': '#b8b7b1', 'axes.labelcolor': INK, 'xtick.color': INK,
+    'ytick.color': INK, 'axes.spines.top': False, 'axes.spines.right': False,
+    'axes.grid': True, 'grid.color': '#e6e5e0', 'grid.linewidth': 0.6,
+    'axes.axisbelow': True, 'savefig.dpi': 300, 'figure.dpi': 150,
+    'legend.frameon': False,
+})
+
+def fmt(x, d=3):
+    return f'{x:,.{d}f}'.replace('-', '−')
+
+def esc(x):
+    x = str(x)
+    for a, b in [('\\', r'\textbackslash{}'), ('&', r'\&'), ('%', r'\%'), ('_', r'\_'), ('#', r'\#')]:
+        x = x.replace(a, b)
+    return x
+
+def latex_table(df, caption, label, align, bold_rows=(), rules_after=(), size=r'\normalsize', pos='H', escape=True):
+    """Booktabs table in a non-splitting float. Text in df is escaped; caption is raw LaTeX."""
+    L = [rf'\begin{{table}}[{pos}]', r'\centering', size, r'\setlength{\tabcolsep}{4pt}', rf'\caption{{{caption}}}\label{{{label}}}',
+         rf'\begin{{tabular}}{{{align}}}', r'\toprule',
+         ' & '.join(rf'\textbf{{{esc(c)}}}' for c in df.columns) + r' \\', r'\midrule']
+    for i, row in enumerate(df.itertuples(index=False)):
+        cells = [esc(v) if escape else str(v) for v in row]
+        if i in bold_rows:
+            cells = [rf'\textbf{{{c}}}' if c else c for c in cells]
+        L.append(' & '.join(cells) + r' \\')
+        if i in rules_after:
+            L.append(r'\midrule')
+    L += [r'\bottomrule', r'\end{tabular}', r'\end{table}']
+    print('```{=latex}\n' + '\n'.join(L) + '\n```\n')
+
+def md_table(df, align=None):
+    """Pipe table for Quarto (rendered with booktabs rules in the PDF)."""
+    cols = list(df.columns)
+    align = align or ['l'] + ['r'] * (len(cols) - 1)
+    sep = {'l': ':---', 'r': '---:', 'c': ':---:'}
+    out = ['| ' + ' | '.join(cols) + ' |', '| ' + ' | '.join(sep[a] for a in align) + ' |']
+    out += ['| ' + ' | '.join(str(v) for v in row) + ' |' for row in df.itertuples(index=False)]
+    return Markdown('\n'.join(out))
+
+# ---- key numbers used in the text --------------------------------------------
+raw_rows, valid_rows, clean_rows = log['raw_rows'].sum(), log['valid_rows'].sum(), log['clean_rows'].sum()
+n_upc = log['n_upc'].sum()
+cat_med = el_all.groupby('category_name')['elasticity'].median().sort_values()
+pc = pair_cmp.set_index('model')
+sc = store_cmp.set_index('model')
+pair_best = pc['cv_rmse'].idxmin()
+store_best = sc['cv_rmse'].idxmin()
+noise = info['pair_test_noise_rmse']
+base_pair = pc.loc['Category means only', 'test_rmse']
+max_r2 = 1 - (noise / base_pair) ** 2
+promo_med = el_all['promo_coef'].median()
+
+# paired bootstrap over TEST STORES for the improvement of the CV-selected models
+rng = np.random.default_rng(4255)
+def boot_pair(model, B=2000):
+    st = pair_pred['store'].unique()
+    g = {s: pair_pred[pair_pred['store'] == s] for s in st}
+    out = []
+    for _ in range(B):
+        d = pd.concat([g[s] for s in rng.choice(st, len(st), replace=True)])
+        w = d['weight']
+        mse_b = np.sum(w * (d['elasticity'] - d['Category means only']) ** 2) / w.sum()
+        mse_m = np.sum(w * (d['elasticity'] - d[model]) ** 2) / w.sum()
+        out.append(1 - mse_m / mse_b)
+    return np.percentile(out, [2.5, 97.5])
+def boot_store(model, B=2000):
+    d0 = store_pred
+    out = []
+    for _ in range(B):
+        d = d0.iloc[rng.choice(len(d0), len(d0), replace=True)]
+        out.append(1 - np.mean((d['index'] - d[model]) ** 2) / np.mean((d['index'] - d['Mean only']) ** 2))
+    return np.percentile(out, [2.5, 97.5])
+ci_pair = boot_pair(pair_best)
+_te = pairs[pairs.split == 'test']
+_ybar = np.average(_te['elasticity'], weights=_te['weight'])
+cat_r2 = 1 - base_pair ** 2 / np.average((_te['elasticity'] - _ybar) ** 2, weights=_te['weight'])
+_d = demo.dropna(subset=['store'])[['store', 'hvalmean']].assign(store=lambda x: x['store'].astype(int))
+_m = sidx.drop(columns=['hvalmean'], errors='ignore').merge(_d, on='store')
+_m = _m[_m['split'] == 'train']  # training stores only, so no test data is used
+r_idx = {c: _m['index'].corr(_m[c]) for c in ['hvalmean', 'educ', 'income', 'poverty']}
+ci_store = boot_store(store_best)
+_sel = sc.loc[store_best, 'test_rmse']
+_low = [m for m in sc.index if m not in ('Mean only', store_best) and sc.loc[m, 'test_rmse'] < _sel]
+_names = {'Linear regression (OLS)': 'OLS', 'Random forest': 'the random forest', 'Boosting': 'boosting'}
+_low = [_names.get(m, m) for m in _low]
+lower_test = (', '.join(_low[:-1]) + ' and ' + _low[-1]) if len(_low) > 1 else (_low[0] if _low else '')
+n_store_lasso = int((store_lasso != 0).sum())
+_num = {5: 'five', 6: 'six', 7: 'seven', 8: 'eight', 9: 'nine', 10: 'ten', 11: 'eleven', 12: 'twelve'}
+n_store_lasso_w = _num.get(n_store_lasso, str(n_store_lasso))
+tree_best_cv = min(pc.loc['Random forest', 'cv_rmse'], pc.loc['Boosting', 'cv_rmse'])
+```
+
+\thispagestyle{plain}
+
+# Executive Summary {.unnumbered}
+
+**Question.** How much does price sensitivity differ across the stores and product categories
+of a grocery chain, and can the demographics of a store's neighborhood explain those
+differences? Price sensitivity is measured by the price elasticity, the approximate percent
+change in units sold for a 1% price increase. More negative means more price sensitive.
+
+**Data and approach.** We used `{python} fmt(raw_rows/1e6, 1)` million weekly store-UPC sales
+records for `{python} log.shape[0]` categories from the Dominick's Finer Foods scanner data
+(1989–1997), with 1990 census demographics for `{python} info['stores']` stores. First we
+estimated an elasticity for every store and category with a log-log regression that controls for
+the product, the quarter and promotions. Then we predicted these
+`{python} fmt(info['pairs_with_features'], 0)` elasticities from `{python} info['n_features']`
+store characteristics with linear regression, ridge, lasso, principal components regression,
+random forests and boosting, weighting each by its precision, tuning with cross-validation (CV)
+grouped by store, and testing on `{python} info['test_stores']` held-out stores never used
+for tuning.
+
+**Findings.**
+
+* **Categories matter most.** Every category has a negative median elasticity, from
+  `{python} fmt(cat_med.iloc[0], 2)` for `{python} cat_med.index[0]` to
+  `{python} fmt(cat_med.iloc[-1], 2)` for `{python} cat_med.index[-1]`, and category alone
+  explains about `{python} fmt(100*cat_r2, 0)`% of the variation.
+* **Stores differ in a consistent way.** Some stores are more price sensitive across all of
+  their categories, and about `{python} fmt(100*info['store_index_reliability'], 0)`% of this spread is
+  real rather than estimation noise.
+* **Demographics explain part of the store differences.** The CV-selected model (lasso) explains about
+  `{python} fmt(100*sc.loc[store_best,'test_r2_vs_mean'], 0)`% of the store-level differences
+  in the test stores (95% CI `{python} fmt(100*ci_store[0], 0)`% to
+  `{python} fmt(100*ci_store[1], 0)`%). Stores in neighborhoods with more expensive homes and
+  more educated, higher-income residents are less price sensitive, as are areas with more
+  two-person households, while busier stores are more price sensitive.
+* **Demographics explain less within a category.** Beyond the category averages, the CV-selected model
+  (a lasso with category × demographic interactions) explains about
+  `{python} fmt(100*pc.loc[pair_best,'test_r2_vs_category'], 0)`% of the remaining variation. Random
+  forests and boosting had higher CV error than the selected lasso models, and at the pair level
+  ordinary least squares did worse in CV than ignoring demographics altogether.
+
+**Conclusion.** A pricing team should set price sensitivity mainly by category and then make a
+modest store-level adjustment based on neighborhood wealth and store traffic. Demographics are
+useful for that adjustment, but most store-by-category differences are not explained by them.
+
+\clearpage
+
+# Introduction and Questions
+
+Price sensitivity is measured by the price elasticity, the approximate percent change in units
+sold for a 1% increase in price. More negative values mean customers are more price sensitive,
+which matters for setting prices, planning promotions and managing inventory. Using 28 product
+categories sold at the Chicago grocery chain Dominick's Finer Foods, we ask two questions:
+
+1. **Stores.** How does price sensitivity vary across stores, and can the demographics of a
+   store's neighborhood explain this?
+2. **Categories.** How does it vary across categories, and can store demographics explain the
+   variation within a category (do demographics matter differently for different categories)?
+
+This is a supervised regression problem with a two-stage analysis: we first estimate an
+elasticity for every store and category, then predict them from store characteristics.
+
+# Data
+
+The data come from the Dominick's Finer Foods database at the Kilts Center for Marketing,
+University of Chicago Booth School of Business [@kilts_dominicks; @kilts_manual]. The
+**movement files** (one per category) give weekly unit sales (`MOVE`), shelf price (`PRICE`),
+bundle size (`QTY`), a promotion code (`SALE`) and a data quality flag (`OK`) for every UPC in
+every store from September 1989 to May 1997, `{python} fmt(raw_rows/1e6, 1)` million rows in
+all. The **store demographics** file gives 1990 census variables for each store's trading area,
+such as log median income (`income`), share with a college degree (`educ`), average household
+size (`hsizeavg`) and share unemployed (`unemp`), plus distances to competing stores. From the
+**customer count** file we use the log of the average number of shoppers per day as a measure of
+store size. This gives `{python} info['n_features']` store-level predictors. The demographics
+file also contains elasticities estimated in earlier research [@hoch1995], which we did not use
+because they are a version of our response.
+
+We kept rows with a valid flag and positive price and sales, dropped prices more than a factor of
+three above or below that UPC's median in that store, and dropped UPCs that sold in fewer than 26 weeks of a
+store. Following the instructor's comments, we also dropped the
+`{python} info['pairs_first_stage'] - info['pairs_after_filter']` store-category pairs with very
+little price variation (within-UPC SD of log price below 0.03) or fewer than 500 observations.
+The analysis sample has `{python} fmt(info['pairs_with_features'], 0)` pairs from
+`{python} info['stores']` stores × `{python} info['categories']` categories (Table \ref{tbl:data}
+in the appendix gives the counts at every step). Store demographics are constant within a store,
+so for the store-level question the effective sample size is `{python} info['stores']`, not
+`{python} fmt(info['pairs_with_features'], 0)`.
+
+# Approaches Considered
+
+**Stage 1: estimating elasticities.** For each store and category we fit
+
+$$\log(\text{move}_{ut}) = \alpha_u + \gamma_{q(t)} + \beta \log\!\left(\frac{\text{price}_{ut}}{\text{qty}_{ut}}\right) + \delta\, \text{promo}_{ut} + \varepsilon_{ut}$$
+
+by least squares, where $u$ is a UPC, $t$ is a week, $\alpha_u$ is a UPC fixed effect and
+$\gamma_{q(t)}$ is a fixed effect for each 13-week quarter (seasonality and trends). As the
+instructor suggested, `promo` is the deal flag from `SALE`, so $\hat\beta$ does not pick up the
+effect of a promotion. Standard errors are clustered by week because all UPCs in a store share
+the same weekly shocks. Our estimates matched `statsmodels` with explicit dummies to six decimals.
+
+**Stage 2: predicting elasticities.** Each $\hat\beta$ has its own standard error, so we weight
+each pair by $w = 1/(\text{SE}^2 + \tau_c^2)$, where $\tau_c^2$ is the between-store variance of
+the true elasticities in category $c$ [@dersimonian1986]. Plain $1/\text{SE}^2$ weights would let
+a few very precise pairs dominate. Every model fits the deviation from the weighted category mean,
+so category is always a predictor. We compared [@islp; @sklearn]: two **baselines**, category
+means only and linear regression (OLS) on all store predictors; **ridge** and **lasso**, plus a
+lasso with every category × predictor interaction so that a demographic can matter differently for
+different categories; **principal components regression** (PCR); and a **random forest** and
+**gradient boosting**, given category dummies so they can find interactions on their own. For the
+store question we also built a **store sensitivity index**, a weighted average of a store's
+deviations from the category means, and fit the same model families to it.
+
+**Validation design.** We held out `{python} info['test_stores']` randomly chosen stores (20%) as
+a test set, never used for tuning or model selection and scored once after tuning was frozen (Appendix B). Tuning used 5-fold CV grouped by store for the pair-level
+models (pairs from one store share all their predictors, so an ordinary split would leak) and
+10-fold CV repeated five times for the store index. Weights, category means, the store index and
+standardization are all rebuilt from the training folds only, so no validation or test data leak in. The metric is weighted RMSE, since we want to predict
+the elasticity itself and trust precise estimates more. We also report
+$R^2 = 1 - \text{MSE}_{\text{model}}/\text{MSE}_{\text{baseline}}$.
+
+# Final Approach
+
+For each analysis we selected the model with the lowest CV RMSE: **`{python} pair_best`** at the
+pair level and **`{python} store_best`** at the store level. The test stores were then used only to
+evaluate the tuned models, and a 95% confidence interval for the test $R^2$ of the selected model
+comes from 2,000 bootstrap resamples of the test stores.
+
+We chose the lasso for both questions because it had the lowest CV error in both analyses and
+keeps only a few of the `{python} info['n_features']` correlated predictors, which matters with
+`{python} info['train_stores']` training stores. With category interactions it also answers the
+second question directly. The tree methods had higher CV error than the selected lasso models in
+both analyses and are harder to interpret. On the `{python} info['test_stores']` test stores, `{python} lower_test`
+had a lower store-level RMSE than the lasso, but the differences are within the wide bootstrap interval, and picking a model by test score
+would defeat the purpose of a test set.
+
+# Results
+
+**Variation across categories.** @fig-cat shows the store-level elasticities for each category.
+All `{python} log.shape[0]` category medians are negative, ranging from
+`{python} fmt(cat_med.iloc[0], 2)` for `{python} cat_med.index[0]` to
+`{python} fmt(cat_med.iloc[-1], 2)` for `{python} cat_med.index[-1]`. Category alone explains
+`{python} fmt(100*cat_r2, 0)`% of the weighted variance of the test-set elasticities (Appendix A). The median promotion coefficient (all stores, before the filters) is
+`{python} fmt(promo_med, 2)`, which means a flagged promotion raises unit sales by about
+`{python} fmt(100*(np.exp(promo_med)-1), 0)`% on top of the price cut.
+
+```{python}
+#| label: fig-cat
+#| fig-cap: "Estimated price elasticity of each store (dots) by category, sorted by the category median (vertical tick), using all stores before the filters. The range shown is clipped to [−6, 1]; a handful of imprecise estimates fall outside it."
+#| fig-width: 6.5
+#| fig-height: 2.25
+order = cat_med.index[::-1]
+fig, ax = plt.subplots()
+rng_j = np.random.default_rng(1)
+for i, c in enumerate(order):
+    v = el_all.loc[el_all['category_name'] == c, 'elasticity'].clip(-6, 1)
+    ax.scatter(v, i + rng_j.uniform(-0.22, 0.22, len(v)), s=3, color=BLUE, alpha=0.35, lw=0)
+    ax.plot([cat_med[c]] * 2, [i - 0.38, i + 0.38], color=INK, lw=1.6)
+ax.axvline(0, color=GRAY, lw=0.8, ls='--')
+ax.set_yticks(range(len(order)), order, fontsize=7)
+ax.set_xlim(-6, 1)
+ax.set_xlabel('Estimated price elasticity')
+ax.grid(axis='y', visible=False)
+fig.tight_layout()
+plt.show()
+```
+
+**Variation across stores.** The store index has an SD of
+`{python} fmt(info['store_index_sd_train'], 3)` across training stores, while its
+root-mean-square sampling SE is only `{python} fmt(info['store_index_mean_se_train'], 3)`. So
+about `{python} fmt(100*info['store_index_reliability'], 0)`% of the spread between stores is real and
+not first-stage noise (Appendix A). @fig-store maps the index and plots it against `hval200`.
+
+```{python}
+#| label: fig-store
+#| fig-cap: "Left: store sensitivity index by location (orange = more price sensitive than average, blue = less). Right: index against standardized `hval200`, the predictor with the largest store-level lasso coefficient. Solid line: one-predictor least-squares fit on the training stores, so its slope differs from the lasso coefficient; dashed line: index of zero."
+#| fig-width: 6.5
+#| fig-height: 2.0
+from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
+d = demo.dropna(subset=['store'])[['store', 'lat', 'long']].assign(store=lambda x: x['store'].astype(int))
+m = sidx.merge(d, on='store')
+cmap = LinearSegmentedColormap.from_list('div', [ORANGE, '#f0efec', BLUE])
+lim = np.abs(m['index']).max()
+fig, axs = plt.subplots(1, 2, figsize=(6.5, 2.0), gridspec_kw={'width_ratios': [1, 1.25]})
+sc_ = axs[0].scatter(-m['long'] / 1e4, m['lat'] / 1e4, c=m['index'], cmap=cmap,
+                     norm=TwoSlopeNorm(0, -lim, lim), s=26, edgecolor='white', lw=0.6)
+axs[0].set_xlabel('Longitude (°W)')
+axs[0].xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f'{abs(v):.1f}'))
+axs[0].set_xticks([-88.2, -87.9, -87.6])
+axs[0].set_ylabel('Latitude (°N)')
+axs[0].set_aspect(1 / np.cos(np.radians(42)))
+cb = fig.colorbar(sc_, ax=axs[0], shrink=0.85)
+cb.set_label('Store index', fontsize=8)
+top = store_lasso.abs().idxmax()
+z = (sidx[top] - sidx.loc[sidx.split == 'train', top].mean()) / sidx.loc[sidx.split == 'train', top].std()
+for split, mk, col in [('train', 'o', BLUE), ('test', '^', ORANGE)]:
+    k = sidx['split'] == split
+    axs[1].scatter(z[k], sidx.loc[k, 'index'], marker=mk, s=18, color=col, label=split.title(), lw=0)
+b = np.polyfit(z[sidx.split == 'train'], sidx.loc[sidx.split == 'train', 'index'], 1)
+xs = np.linspace(z.min(), z.max(), 10)
+axs[1].plot(xs, np.polyval(b, xs), color=INK, lw=1.2)
+axs[1].axhline(0, color=GRAY, lw=0.8, ls='--')
+axs[1].set_xlabel(f'{top} (standardized)')
+axs[1].set_ylabel('Store index (< 0 = more sensitive)')
+axs[1].legend(loc='lower right', fontsize=7.5)
+fig.tight_layout()
+plt.show()
+```
+
+**Model comparison.** Table \ref{tbl:models} compares the tuned models (@fig-models plots them). The selected `{python} pair_best` lowers the pair-level test
+RMSE from `{python} fmt(base_pair)` to `{python} fmt(pc.loc[pair_best, 'test_rmse'])` (95% CI for
+$R^2$ `{python} fmt(ci_pair[0], 2)` to `{python} fmt(ci_pair[1], 2)`). A perfect model of the true
+elasticities would still have an RMSE of about `{python} fmt(noise)` because of first-stage noise.
+At the store level the selected `{python} store_best` lowers the test RMSE from
+`{python} fmt(sc.loc['Mean only','test_rmse'])` to `{python} fmt(sc.loc[store_best,'test_rmse'])`
+(95% CI for $R^2$ `{python} fmt(ci_store[0], 2)` to `{python} fmt(ci_store[1], 2)`).
+
+```{python}
+#| output: asis
+SHORT = {'Linear regression (OLS)': 'Linear regression (OLS)', 'Category means only': 'Category means',
+         'Lasso + category interactions': 'Lasso + category interactions'}
+def panel(df, label, r2col, best):
+    t = df.copy()
+    t['Model'] = t['model'].map(lambda m: SHORT.get(m, m))
+    t['CV RMSE'] = [f'{a:.3f} ± {b:.3f}' if b == b else f'{a:.3f}' for a, b in zip(t['cv_rmse'], t['cv_se'])]
+    t['Test RMSE'] = t['test_rmse'].map(lambda x: f'{x:.3f}')
+    t['Test $R^2$'] = t[r2col].map(lambda x: f'{x:.2f}')
+    t.insert(0, 'Level', [label] + [''] * (len(t) - 1))
+    return t[['Level', 'Model', 'CV RMSE', 'Test RMSE', 'Test $R^2$']]
+tab = pd.concat([panel(pair_cmp, 'Store × category', 'test_r2_vs_category', pair_best),
+                 panel(store_cmp, 'Store index', 'test_r2_vs_mean', store_best)]).reset_index(drop=True)
+tab.columns = ['Response', 'Model', 'CV RMSE', 'Test RMSE', 'Test $R^2$']
+bold = [int(np.where(pair_cmp['model'] == pair_best)[0][0]),
+        len(pair_cmp) + int(np.where(store_cmp['model'] == store_best)[0][0])]
+cap = (r'Tuned models. CV RMSE: mean over folds ($\pm$ one SE) on training stores; test RMSE: on held-out '
+       r'stores not used for tuning. Pair-level errors are weighted; $R^2$ is relative to the first row of '
+       r'each panel. CV-selected model in bold.')
+latex_table(tab, cap, 'tbl:models', 'llrrr', bold_rows=bold, rules_after=[len(pair_cmp) - 1])
+```
+
+
+**Interpretation.** For the first question, the store-level lasso keeps `{python} n_store_lasso_w` predictors
+(Table \ref{tbl:coefs}). The largest is `hval200`, the share of homes worth over \$200,000: a
+one-SD increase makes a store's elasticities about `{python} fmt(store_lasso['hval200'], 2)` less
+negative. Areas with more two-person households (`hsize2`) are also less price sensitive and busier
+stores (`log_customers`) are more, while the share of retirees has only a small negative coefficient.
+Many demographics carry the same information: across the training stores, the index is correlated with mean home value
+(`{python} fmt(r_idx['hvalmean'], 2)`), education (`{python} fmt(r_idx['educ'], 2)`), income
+(`{python} fmt(r_idx['income'], 2)`) and poverty (`{python} fmt(r_idx['poverty'], 2)`), and
+@fig-store shows that northern stores tend to be less sensitive. These are associations, not
+causal effects. For the second question, adding the category interactions lowers the test RMSE of
+the lasso only from `{python} fmt(pc.loc['Lasso','test_rmse'])` to
+`{python} fmt(pc.loc[pair_best,'test_rmse'])`, and its `{python} info['lasso_int_nonzero']`
+non-zero terms are small and spread over almost every category, so no category stands out. The best model is far above the noise line, so most
+within-category store variation is real but not explained by demographics. The store index is
+easier to predict because averaging over `{python} int(sidx['n_categories'].median())` categories
+removes category-specific noise. Unpenalized OLS had the worst CV error of the models with
+demographics in both analyses, a sign of overfitting.
+
+# Conclusions
+
+Price sensitivity at Dominick's differed much more across categories than across stores. Paper
+goods, laundry detergent and frozen entrees were the most price sensitive, and cigarettes, bath
+soap and personal care products the least. Stores also differ in a stable way, and neighborhood
+demographics explain a meaningful share of it: wealthier, more educated areas are less price
+sensitive, while busy stores are more sensitive. Earlier work on
+this chain also found that store demographics explain much of the store-to-store differences
+[@hoch1995]. Within a category, demographics explain only a small part
+of the differences. For pricing, this suggests setting prices mainly by category and then adjusting
+by store with a few neighborhood variables.
+
+Limitations: not all prices were set at random, so some price changes may respond to demand and
+bias the elasticities; the inconsistent promotion flag may leave part of the promotion effect in
+$\hat\beta$; with only `{python} info['test_stores']` test stores the test results are uncertain;
+and the census is from one year while the sales span almost eight. A hierarchical model fitting both stages together would be a natural next step.
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
+
+\clearpage
+\appendix
+\setcounter{figure}{0}
+\setcounter{table}{0}
+\renewcommand{\thefigure}{A\arabic{figure}}
+\renewcommand{\thetable}{A\arabic{table}}
+
+\begin{center}\Large\bfseries Technical Appendix\end{center}
+
+# Data pipeline and first-stage estimates
+
+```{python}
+#| output: asis
+rows = [
+    ['Raw movement rows (store × UPC × week)', fmt(raw_rows, 0)],
+    ['Rows with valid flag, price > 0 and sales > 0', fmt(valid_rows, 0)],
+    ['Rows after outlier and thin-UPC filters', fmt(clean_rows, 0)],
+    ['Categories / UPCs / stores in the first stage', f"{log.shape[0]} / {fmt(n_upc, 0)} / {el_all['store'].nunique()}"],
+    ['Store × category elasticities estimated', fmt(info['pairs_first_stage'], 0)],
+    ['... after the price-variation and sample-size filters', fmt(info['pairs_after_filter'], 0)],
+    ['... for stores with complete demographics', f"{fmt(info['pairs_with_features'], 0)} ({info['stores']} stores)"],
+    ['Training / test split (by store)', f"{info['train_pairs']:,} pairs, {info['train_stores']} stores / {info['test_pairs']} pairs, {info['test_stores']} stores"],
+    ['Store-level predictors', str(info['n_features'])],
+]
+latex_table(pd.DataFrame(rows, columns=['Step', 'Count']), 'Data dimensions at each step of the pipeline.',
+            'tbl:data', 'lr')
+```
+
+
+Table \ref{tbl:firststage} summarizes the first stage. The week-clustered SEs are typically (median ratio)
+`{python} fmt((el_all['se']/el_all['se_iid']).median(), 1)` times larger than the usual OLS SEs,
+which shows why clustering was needed. @fig-se shows that pairs with less price variation have
+larger SEs and that the pairs removed by the filter are the least precise.
+
+The store sensitivity index for store $s$ and its sampling standard error are
+$$I_s = \frac{\sum_c w_{sc}\,(\hat\beta_{sc} - \hat\mu_c)}{\sum_c w_{sc}}, \qquad
+\text{SE}(I_s) = \frac{\sqrt{\sum_c w_{sc}^2\,\text{SE}_{sc}^2}}{\sum_c w_{sc}}, \qquad
+w_{sc} = \frac{1}{\text{SE}_{sc}^2 + \hat\tau_c^2},$$
+where $\hat\mu_c$ is the weighted mean elasticity of category $c$ over the training stores. The
+share of the spread in the index that is real is $1 - \overline{\text{SE}(I_s)^2}/\text{Var}(I_s)$
+over the training stores. This is approximate: the SE formula assumes the first-stage errors are
+independent across a store's categories and treats $\hat\mu_c$ and $\hat\tau_c^2$ as fixed.
+
+```{python}
+#| output: asis
+_rms, _sd, _rel = info['store_index_mean_se_train'], info['store_index_sd_train'], info['store_index_reliability']
+_tot = np.sqrt(base_pair**2 / (1 - cat_r2))
+print(f"Since the root-mean-square SE is {_rms:.4f} and the SD of the index is {_sd:.4f}, this is "
+      f"$1 - ({_rms:.4f}/{_sd:.4f})^2 = {_rel:.3f}$.\n")
+print("The share of variation explained by category in Section 5 is an out-of-sample $R^2$ on the test pairs,")
+print(r"$$1 - \frac{\sum w_{sc}\,(\hat\beta_{sc} - \hat\mu_c)^2}{\sum w_{sc}\,(\hat\beta_{sc} - \bar\beta_w)^2}"
+      + f" = 1 - \\frac{{{base_pair:.4f}^2}}{{{_tot:.4f}^2}} = {cat_r2:.3f},$$")
+print(r"where the sums run over the test pairs, $\hat\mu_c$ are the category means from the training stores "
+      r"and $\bar\beta_w$ is the weighted mean of the test elasticities. The numerator is the squared test "
+      r"RMSE of the category-means model in Table \ref{tbl:models}; the denominator is the weighted variance "
+      r"of the test elasticities around their overall mean.")
+```
+
+```{python}
+#| label: fig-se
+#| fig-pos: "H"
+#| fig-cap: "First-stage SE against within-UPC price variation for all store × category pairs (log scale). Orange points were removed by the price-variation or sample-size filter."
+#| fig-width: 5.5
+#| fig-height: 2.5
+drop = (el_all['sd_price_within'] < 0.03) | (el_all['n_obs'] < 500)
+fig, ax = plt.subplots()
+ax.scatter(el_all.loc[~drop, 'sd_price_within'], el_all.loc[~drop, 'se'], s=4, color=BLUE, alpha=0.4, lw=0, label='Kept')
+ax.scatter(el_all.loc[drop, 'sd_price_within'], el_all.loc[drop, 'se'], s=14, color=ORANGE, lw=0, label='Removed')
+ax.axvline(0.03, color=GRAY, ls='--', lw=0.8)
+ax.set_yscale('log')
+ax.set_xlabel('Within-UPC SD of log unit price')
+ax.set_ylabel('SE of elasticity')
+ax.legend(fontsize=7.5)
+fig.tight_layout()
+plt.show()
+```
+
+```{python}
+#| output: asis
+g = el_all.groupby('category_name')
+t = pd.DataFrame({
+    'Stores': g.size(),
+    'UPC-weeks': g['n_obs'].median().map(lambda x: f'{x:,.0f}'),
+    'Elasticity': g['elasticity'].median(),
+    'IQR': g['elasticity'].quantile(0.75) - g['elasticity'].quantile(0.25),
+    'SE': g['se'].median(),
+    'Price SD': g['sd_price_within'].median(),
+    'Promo': g['promo_coef'].median(),
+}).sort_values('Elasticity')
+for c in ['Elasticity', 'IQR', 'SE', 'Price SD', 'Promo']:
+    t[c] = t[c].map(lambda x: '—' if pd.isna(x) else f'{x:.2f}'.replace('-', '−'))
+latex_table(t.reset_index().rename(columns={'category_name': 'Category'}),
+            'First-stage results by category (all stores, before the filters). UPC-weeks, Elasticity and SE are '
+            'medians across stores; IQR is the interquartile range across stores; Price SD is the median '
+            'within-UPC SD of log unit price. Promo is the median promotion coefficient (cigarettes never '
+            'have a promotion flag).', 'tbl:firststage', 'lrrrrrrr')
+```
+
+
+# Model comparison plot and tuning
+
+@fig-models plots the CV and test RMSE of every tuned model from Table \ref{tbl:models}.
+
+```{python}
+#| label: fig-models
+#| fig-pos: "H"
+#| fig-cap: "CV RMSE (blue, ± 1 SE) and test RMSE (orange) for each tuned model. The dashed line in the left panel is the RMSE that a perfect model of the true elasticities would still have because of first-stage noise."
+#| fig-width: 6.5
+#| fig-height: 2.7
+fig, axs = plt.subplots(1, 2, figsize=(6.5, 2.7))
+for ax, df, title in [(axs[0], pair_cmp, 'Store × category (weighted)'), (axs[1], store_cmp, 'Store index')]:
+    y = np.arange(len(df))[::-1]
+    ax.errorbar(df['cv_rmse'], y + 0.12, xerr=df['cv_se'], fmt='o', ms=4, color=BLUE, lw=1.2, capsize=2, label='CV')
+    ax.scatter(df['test_rmse'], y - 0.12, marker='D', s=16, color=ORANGE, label='Test', zorder=3)
+    ax.set_yticks(y, df['model'].str.replace('Linear regression (OLS)', 'OLS').str.replace(' + category interactions', ' + interactions'), fontsize=7.5)
+    ax.set_title(title, loc='left')
+    ax.set_xlabel('RMSE')
+    ax.grid(axis='y', visible=False)
+axs[0].axvline(noise, color=GRAY, ls='--', lw=0.9)
+axs[0].set_xlim(0, None)
+axs[1].set_xlim(0, None)
+axs[1].legend(loc='lower left', fontsize=7.5)
+fig.tight_layout()
+plt.show()
+```
+
+@fig-tuning shows the CV curves for the models with a single tuning parameter. Grids for the
+random forest and boosting are in `code/03_second_stage.py`. In a first run some selected
+random forest and boosting settings were at the edge of their grids, so we widened those grids
+and re-ran. That change was based only on the CV results. Pair-level boosting still picked the
+largest settings (1,000 trees, depth 4), but widening the grid only lowered its CV RMSE from 0.192
+to `{python} fmt(pc.loc['Boosting','cv_rmse'])`, which is still well above the selected model, so
+we stopped there. The pair-level random forest first chose the smallest leaf size in its grid (2),
+so we added 1, the smallest possible value. It chose 1, and its CV RMSE fell from 0.193 to
+`{python} fmt(pc.loc['Random forest','cv_rmse'])`, still above the selected model. In the final
+pipeline, tuning (`03_second_stage.py`) never touches the test stores, and `04_evaluate_test.py`
+scores them exactly once after the selected models are frozen; it writes a lock file and refuses
+to run again. Earlier development versions of our code did both in one script, so they also
+printed test scores on each run. Those scores were never used to change grids or select models;
+the re-runs were triggered only by CV results and one leakage fix, and the selected models and
+their test results were the same in every run. The leak: an
+earlier version built the store index (category means and $\tau_c^2$) from all training stores,
+including the stores held out in each store-level CV fold. Rebuilding it inside each fold raised the
+store-level CV errors slightly (for example, lasso 0.075 to 0.077) but did not change the test
+results or the selected models. Table \ref{tbl:params} lists the selected tuning values.
+
+```{python}
+#| output: asis
+def _fmt_params(m, raw):
+    if not isinstance(raw, str) or raw == '{}':
+        return '—'
+    p = json.loads(raw)
+    if 'alpha' in p:
+        a = p['alpha']
+        return rf"$\lambda = {a:,.0f}$".replace(',', '{,}') if a >= 100 else rf"$\lambda = {a:.3g}$"
+    if 'M' in p:
+        return f"$M = {p['M']}$"
+    if 'min_samples_leaf' in p:
+        return f"features {p['max_features']}, leaf {p['min_samples_leaf']}"
+    return f"{p['n_estimators']:,} trees, depth {p['max_depth']}, rate {p['learning_rate']}"
+_pp = pair_cmp.set_index('model')['best_params']
+_sp = store_cmp.set_index('model')['best_params']
+_rows = []
+for m in ['Ridge', 'Lasso', 'Lasso + category interactions', 'PCR', 'Random forest', 'Boosting']:
+    _rows.append([m, _fmt_params(m, _pp.get(m)), _fmt_params(m, _sp.get(m))])
+latex_table(pd.DataFrame(_rows, columns=['Model', 'Store × category', 'Store index']),
+            'Tuning values selected by CV (lowest CV RMSE). $\\lambda$ is the scikit-learn penalty '
+            '(alpha) on standardized predictors; $M$ is the number of principal components; for the random '
+            'forest, features is the share of predictors tried at each split and leaf the minimum leaf size. '
+            'Models without tuning parameters are not listed.', 'tbl:params', 'lll', escape=False)
+```
+
+```{python}
+#| label: fig-tuning
+#| fig-pos: "H"
+#| fig-cap: "CV RMSE (± 1 SE) against the tuning parameter for ridge, lasso and PCR. Top row: store × category; bottom row: store index. The vertical line marks the selected value."
+#| fig-width: 6.5
+#| fig-height: 3.6
+pt, st_ = pd.read_csv(RES / 'pair_tuning.csv'), pd.read_csv(RES / 'store_tuning.csv')
+fig, axs = plt.subplots(2, 3, figsize=(6.5, 3.6))
+for r, tab in enumerate([pt, st_]):
+    for c, (mname, key, logx) in enumerate([('Ridge', 'alpha', True), ('Lasso', 'alpha', True), ('PCR', 'M', False)]):
+        d = tab[tab['model'] == mname].copy()
+        d['x'] = d['params'].map(lambda s: json.loads(s)[key])
+        ax = axs[r, c]
+        ax.fill_between(d['x'], d['cv_rmse'] - d['cv_se'], d['cv_rmse'] + d['cv_se'], color=BLUE, alpha=0.15, lw=0)
+        ax.plot(d['x'], d['cv_rmse'], color=BLUE, lw=1.4)
+        ax.axvline(d.loc[d['cv_rmse'].idxmin(), 'x'], color=ORANGE, lw=1)
+        if logx:
+            ax.set_xscale('log')
+        ax.set_xlabel(r'$\lambda$' if key == 'alpha' else 'M (components)', fontsize=8)
+        if r == 0:
+            ax.set_title(mname, loc='left')
+        if c == 0:
+            ax.set_ylabel(['Pair CV RMSE', 'Store CV RMSE'][r], fontsize=8)
+fig.tight_layout()
+plt.show()
+```
+
+# Which predictors matter
+
+```{python}
+#| output: asis
+a = store_lasso[store_lasso != 0]
+b = pair_lasso.reindex(a.index.union(pair_lasso[pair_lasso != 0].index))
+t = pd.DataFrame({'Store index lasso': store_lasso.reindex(b.index), 'Pair-level lasso': b})
+t = t.reindex(t['Store index lasso'].abs().sort_values(ascending=False).index)
+t = t.map(lambda x: '0' if x == 0 else f'{x:+.4f}'.replace('-', '−')).reset_index().rename(columns={'index': 'Predictor'})
+latex_table(t, 'Non-zero lasso coefficients (per one SD of the predictor, fit on the training stores). '
+            'A positive coefficient means a less negative elasticity, i.e. less price sensitive.',
+            'tbl:coefs', 'lrr')
+```
+
+The lasso with category interactions kept `{python} info['lasso_int_nonzero']` of its
+`{python} info['n_features']*(info['categories']+1)` terms. Variable definitions are in the
+Kilts codebook [@kilts_manual]. For example, `hval200` is the share of homes worth over \$200,000,
+`retired` the share retired, `hsize2` the share of two-person households, `log_customers` the
+log average number of daily shoppers, `workwom` the share of women working full-time, `wrkch17` the
+share of working women with children aged 6–17, and `wrkwch` the share of working women with
+children under 5 (the codebook gives `wrkch5` the same description).
+
+# Key code
+
+The full code is in four scripts submitted with this report:
+
+* `code/01_first_stage.py` (first-stage elasticities),
+* `code/02_store_features.py` (store predictors),
+* `code/03_second_stage.py` (tuning by cross-validation; never touches the test stores), and
+* `code/04_evaluate_test.py`, which scores the test stores once and then refuses to run again.
+
+
+The most important parts are below.
+
+```{python}
+#| output: asis
+import ast
+def show(path, names):
+    src = open(path).read()
+    tree = ast.parse(src)
+    parts = [ast.get_source_segment(src, n) for n in tree.body
+             if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names]
+    print('```python\n' + '\n\n'.join(parts) + '\n```\n')
+show(ROOT / 'code' / '01_first_stage.py', ['fit_store'])
+show(ROOT / 'code' / '03_second_stage.py', ['tau2_by_category', 'CategoryCentered', 'cv_pair'])
+```
+
+# Reproducibility
+
+Download the movement CSV, UPC, demographics and customer count files from the Kilts Center
+website [@kilts_dominicks] into `data/raw/`, and unzip `demo_stata.zip` and `ccount_stata.zip` into
+`data/work/` (giving `demo.dta` and `ccount.dta`). Install the packages in `requirements.txt`
+(scikit-learn 1.6 or newer and pandas 2.2 or newer are required). Then run `01_first_stage.py`
+for each category, `02_store_features.py`, `03_second_stage.py` (tuning) and, once,
+`04_evaluate_test.py` (test evaluation), and render this file with Quarto. The full commands are in `README.md`. All random steps use the seed 4255.
+
+# AI-use statement
+
+\begingroup\hyphenpenalty=10000\exhyphenpenalty=10000\emergencystretch=3em
+
+We used Claude as a coding and debugging assistant during this project. Specifically, we used it
+to troubleshoot pandas and NumPy syntax in `01_first_stage.py` and `02_store_features.py`
+including vectorizing the within-UPC demeaning step and checking array dimensions for the
+category-interaction design matrix and to debug scikit-learn pipeline issues when passing
+fold-specific sample weights inside our grouped cross-validation loop in `03_second_stage.py`. We
+also used it to refine `matplotlib` plotting code (axis labels, colorbars, and panel layout) and
+Quarto YAML/LaTeX formatting, as well as to proofread our drafted text for grammar, conciseness, 
+and flow. We did not use generative AI to choose our statistical methodology, conduct the analysis, 
+or write our interpretation of the results and conclusions. 
+
+\par\endgroup
+
+# Contribution statement
+
+\begingroup\hyphenpenalty=10000\exhyphenpenalty=10000\emergencystretch=3em
+
+Jacob Schlessel and Sahil Patel contributed equally to this project, dividing the technical
+implementation and writing into balanced roles while collaborating on all major analytical
+decisions. Together, we selected the Dominick's Finer Foods dataset, wrote the project proposal,
+designed the two-stage modeling and validation strategy, and incorporated the instructor's
+feedback by adding promotion controls, precision weights, and store-grouped cross-validation.
+Jacob managed the acquisition and cleaning of the raw movement files, wrote and validated
+`01_first_stage.py` (within-UPC regressions, quarter fixed effects, week-clustered standard
+errors, and verification against `statsmodels`), produced Tables A1–A2 and Figure A1, drafted
+Sections 1–2 and Appendix A, and assembled the final Quarto report and reproducibility
+documentation. Sahil constructed the store-level demographic and traffic dataset
+(`02_store_features.py`), implemented the Stage 2 weighted models and grouped cross-validation
+(`03_second_stage.py`) and the bootstrap confidence intervals (`report.qmd`), generated Figures 1–2 and A2–A3 along with
+Tables 1 and A4, and drafted Sections 3–5 and Appendices B–C. Finally, we co-wrote the Executive
+Summary and Conclusions (Section 6) and independently audited each other's code and outputs
+against every number reported in the text and tables.
+
+\par\endgroup
