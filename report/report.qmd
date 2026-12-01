@@ -276,12 +276,13 @@ the same weekly shocks. Our estimates matched `statsmodels` with explicit dummie
 each pair by $w = 1/(\text{SE}^2 + \tau_c^2)$, where $\tau_c^2$ is the between-store variance of
 the true elasticities in category $c$ [@dersimonian1986]. Plain $1/\text{SE}^2$ weights would let
 a few very precise pairs dominate. Every model fits the deviation from the weighted category mean,
-so category is always a predictor. We compared [@islp; @sklearn]: two **baselines**, category
-means only and linear regression (OLS) on all store predictors; **ridge** and **lasso**, plus a
-lasso with every category × predictor interaction so that a demographic can matter differently for
-different categories; **principal components regression** (PCR); and a **random forest** and
-**gradient boosting**, given category dummies so they can find interactions on their own. For the
-store question we also built a **store sensitivity index**, a weighted average of a store's
+so category is always a predictor. We compared eight models [@islp; @sklearn]. The two
+baselines are the category means alone and linear regression (OLS) on all store predictors.
+The penalized models are ridge, lasso, and an interaction lasso that adds every
+category × predictor term, so a demographic can matter differently for different categories. We
+also fit principal components regression (PCR). Finally, a random forest and gradient
+boosting get category dummies, so they can find interactions on their own. For the
+store question we also built a store sensitivity index, a weighted average of a store's
 deviations from the category means, and fit the same model families to it.
 
 **Validation design.** We held out `{python} info['test_stores']` randomly chosen stores (20%) as
@@ -304,7 +305,7 @@ keeps only a few of the `{python} info['n_features']` correlated predictors, whi
 `{python} info['train_stores']` training stores. With category interactions it also answers the
 second question directly. The tree methods had higher CV error than the selected lasso models in
 both analyses and are harder to interpret. On the `{python} info['test_stores']` test stores, `{python} lower_test`
-had a lower store-level RMSE than the lasso, but the differences are within the wide bootstrap interval, and picking a model by test score
+had a lower store-level RMSE than the lasso, but the other models' values are within the wide bootstrap interval, and picking a model by test score
 would defeat the purpose of a test set.
 
 # Results

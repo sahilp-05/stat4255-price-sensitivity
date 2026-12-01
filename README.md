@@ -17,7 +17,6 @@ Jacob Schlessel and Sahil Patel. Report due Wednesday, December 16, 2026.
 | `report/report.qmd` | Report source; `report/report.pdf` is the rendered PDF |
 
 Data source: https://www.chicagobooth.edu/research/kilts/research-data/dominicks
-(The raw data is about 1 GB zipped, so submit this link rather than the files.)
 
 ## Reproduce (run from this folder)
 
