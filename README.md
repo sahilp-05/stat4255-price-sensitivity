@@ -1,6 +1,77 @@
-# STAT 4255 Course Project — Predicting Supermarket Price Sensitivity in Chicago
+# Predicting Supermarket Price Sensitivity
 
-Jacob Schlessel and Sahil Patel. Report due Wednesday, December 16, 2026.
+How much does price sensitivity differ across the stores and product categories of a grocery chain, and can the demographics of a store's neighborhood explain those differences? A two stage statistical learning study on **175 million weekly sales records** from 83 Chicago supermarkets.
+
+Built with Jacob Schlessel for STAT 4255 (Introduction to Statistical Learning) at the University of Connecticut, Fall 2026. **[Read the full report (PDF)](report/report.pdf)**
+
+## The question
+
+Price sensitivity is measured by the price elasticity: the approximate percent change in units sold for a 1% price increase. More negative means customers react more strongly to price. A pricing team wants to know two things:
+
+1. **Stores.** Do some stores have more price sensitive shoppers than others, and can neighborhood demographics predict which ones?
+2. **Categories.** How much does sensitivity vary by product category, and do demographics matter differently for different categories?
+
+## Data
+
+* **Sales**: Dominick's Finer Foods scanner data from the Kilts Center at Chicago Booth, 175.5 million weekly store and product records across 28 categories (1989 to 1997)
+* **Stores**: 1990 census demographics for each store's neighborhood (income, education, home values, household size, age, employment, car ownership, shopping habits) plus store traffic and distance to competitors, 42 features in all
+
+## Approach
+
+**Stage 1: estimate an elasticity for every store and category.** For each of 2,588 store and category pairs, a least squares regression of log units sold on log unit price with product fixed effects, quarter fixed effects and a promotion flag, with standard errors clustered by week (verified against `statsmodels` to six decimals). After filtering pairs with too little price variation or too few weeks and keeping stores with census data, 2,311 elasticities remain, each with its own standard error.
+
+**Stage 2: predict those elasticities from store characteristics.** Linear regression, ridge, lasso (including a version with every category x demographic interaction), principal components regression, random forests and gradient boosting. Each estimate is weighted by its precision plus the true between store variance of its category, so a few very precise estimates cannot dominate. Pair level models are tuned with 5 fold cross validation **grouped by store** (pairs from one store share every predictor, so an ordinary split would leak), the store index with 10 fold cross validation repeated five times, and every weight, mean and scaler is rebuilt inside each training fold. 17 stores (20%) are held out and scored exactly once after tuning is frozen; a lock file stops the test evaluation from being rerun.
+
+Two targets are modeled:
+
+* **Store index**: a weighted average of each store's deviations from the category means, a single "how price sensitive is this store" score (98% of its spread is real signal rather than estimation noise)
+* **Store x category**: every individual elasticity, after removing the category average
+
+## Results
+
+![Elasticity by category](figures/category_elasticities.png)
+
+**Category is the biggest driver.** Every category has a negative median elasticity, from about -3.8 for bathroom tissue to about -0.7 for cigarettes, and category alone explains about 90% of the variation. Paper goods, laundry detergent and frozen entrees are the most price sensitive; cigarettes, bath soap and personal care the least.
+
+![Store index by location and home value](figures/store_index.png)
+
+**Stores differ in a stable way that demographics partly explain.** On the held out stores:
+
+| Store index model | CV RMSE | Test RMSE | Test R² |
+|---|---|---|---|
+| Mean only (baseline) | 0.128 | 0.148 | 0% |
+| Linear regression | 0.127 | 0.132 | 21% |
+| Ridge | 0.083 | 0.107 | 48% |
+| **Lasso (selected by CV)** | **0.077** | 0.114 | **41%** (95% CI 9% to 67%) |
+| Principal components regression | 0.086 | 0.098 | 56% |
+| Random forest | 0.088 | 0.108 | 46% |
+| Boosting | 0.094 | 0.116 | 38% |
+
+Stores in neighborhoods with more expensive homes and more educated, higher income residents are less price sensitive, while busier stores are more price sensitive.
+
+| Store x category model | CV RMSE | Test RMSE | Test R² beyond category means |
+|---|---|---|---|
+| Category means only (baseline) | 0.220 | 0.239 | 0% |
+| Linear regression | 0.239 | 0.229 | 8% |
+| Lasso | 0.193 | 0.219 | 15% |
+| **Lasso + category interactions (selected by CV)** | **0.180** | **0.205** | **26%** (95% CI 15% to 37%) |
+| Random forest | 0.188 | 0.207 | 24% |
+| Boosting | 0.191 | 0.211 | 22% |
+
+![Model comparison](figures/model_comparison.png)
+
+## Takeaways
+
+* **Set price sensitivity mainly by category, then adjust by store** using a few neighborhood variables like home values and store traffic.
+* **Simple, regularized models won.** The lasso had the lowest cross validated error in both analyses and keeps only a handful of the 42 correlated predictors, which matters with only 66 training stores. Random forests and boosting did not beat it.
+* **The model was chosen by cross validation, not by the test set.** Ridge, PCR and the random forest happened to score better on the 17 test stores, but those differences sit inside a wide bootstrap interval, and picking a model by its test score would defeat the purpose of holding stores out.
+* **Know the noise floor.** Part of the remaining error is stage 1 estimation noise that no model could remove (dashed line in the chart above), so the honest ceiling on accuracy is well below 100%.
+
+Limitations: some price changes may respond to demand and bias the elasticities, there are only 17 test stores, and the census is from a single year while sales span almost eight. A hierarchical model that fits both stages together is the natural next step.
+
+## Tech
+
+Python (pandas, NumPy, scikit-learn), fixed effects regression with clustered standard errors, grouped cross validation, bootstrap confidence intervals, Quarto for a fully reproducible report where every number in the text is computed from the results files.
 
 ## Layout
 
@@ -15,9 +86,9 @@ Jacob Schlessel and Sahil Patel. Report due Wednesday, December 16, 2026.
 | `code/` | `01_first_stage.py`, `02_store_features.py`, `03_second_stage.py` (tuning), `04_evaluate_test.py` (one-time test evaluation) |
 | `results/` | Model comparisons, tuning grids, predictions, coefficients, `info.json` |
 | `report/report.qmd` | Report source; `report/report.pdf` is the rendered PDF |
+| `figures/` | Charts used in this README, produced by the report code |
 
-Data source: https://www.chicagobooth.edu/research/kilts/research-data/dominicks
-(The raw data is about 1 GB zipped, so submit this link rather than the files.)
+The raw movement and UPC files (about 1 GB zipped) are not included; download them from the [Kilts Center](https://www.chicagobooth.edu/research/kilts/research-data/dominicks) into `data/raw/`.
 
 ## Reproduce (run from this folder)
 
@@ -49,3 +120,7 @@ cd report && QUARTO_PYTHON="$PY" quarto render report.qmd --to pdf
 ```
 
 All random steps use seed 4255.
+
+## Data credit
+
+Dominick's Finer Foods data courtesy of the James M. Kilts Center for Marketing, University of Chicago Booth School of Business.
