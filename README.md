@@ -78,7 +78,7 @@ Python (pandas, NumPy, scikit-learn), fixed effects regression with clustered st
 | Path | Contents |
 |---|---|
 | `data/raw/movement/` | 28 Dominick's movement files (CSV in zip), from the Kilts Center |
-| `data/raw/upc/` | UPC description files per category |
+| `data/raw/upc/` | UPC description files per category (optional; not used by the code) |
 | `data/raw/demo/`, `data/raw/ccount/` | Store demographics and customer counts (Stata) |
 | `data/docs/` | Kilts data manual and codebook |
 | `data/work/` | Unzipped `demo.dta` and `ccount.dta` |
@@ -88,9 +88,43 @@ Python (pandas, NumPy, scikit-learn), fixed effects regression with clustered st
 | `report/report.qmd` | Report source; `report/report.pdf` is the rendered PDF |
 | `figures/` | Charts used in this README, produced by the report code |
 
-The raw movement and UPC files (about 1 GB zipped) are not included; download them from the [Kilts Center](https://www.chicagobooth.edu/research/kilts/research-data/dominicks) into `data/raw/`.
+## Getting the data
+
+The raw Dominick's files (about 900 MB zipped) are too large to include. **You only need them to rerun the full pipeline.** To just re-render the report, skip this section: everything the report reads (`data/processed/`, `data/work/demo.dta`, `results/`) is already in the repo.
+
+To rerun everything, download these 30 files from the [Kilts Center Dominick's page](https://www.chicagobooth.edu/research/kilts/research-data/dominicks), under **"Download Table and Data"**:
+
+* **Movement files (28 zips) → `data/raw/movement/`.** For each category, use the link in the **"Movement .csv File"** column, not the plain "Movement" column next to it. The plain link is the SAS version, has the same file name, and cannot be read by the code. Download all 28 categories with a CSV file: Analgesics, Bath Soap, Beer, Bottled Juices, Cereals, Cheeses, Cigarettes, Cookies, Crackers, Canned Soup, Dish Detergent, Front-end-candies, Frozen Dinners, Frozen Entrees, Frozen Juices, Fabric Softeners, Grooming Products, Laundry Detergents, Oatmeal, Paper Towels, Soft Drinks, Shampoos, Snack Crackers, Soaps, Toothbrushes, Canned Tuna, Toothpastes and Bathroom Tissues. Skip Refrigerated Juices, which has no CSV version. Keep the file names as downloaded (`wana_csv.zip`, `wbat.zip`, …, `wtti.zip`) and do not unzip them; the code reads them zipped.
+* **Store demographics → `data/raw/demo/demo_stata.zip`.** The Stata version of the demographics file.
+* **Customer counts → `data/raw/ccount/ccount_stata.zip`.** The Stata version of the customer count file.
+* **UPC files are not needed.** They only describe products, and no script reads them.
+
+The folders should then look like this:
+
+```
+data/raw/
+├── movement/   wana_csv.zip, wbat.zip, wber.zip, ... wtti.zip   (28 files)
+├── demo/       demo_stata.zip
+└── ccount/     ccount_stata.zip
+```
+
+Or download all 30 files at once from this folder (links checked December 2026):
+
+```bash
+B=https://www.chicagobooth.edu/-/media/enterprise/centers/kilts/datasets/dominicks-dataset/movement_csv-files
+mkdir -p data/raw/movement data/raw/demo data/raw/ccount
+for c in ana bat ber bjc cer che cig coo cra cso did fec frd fre frj fsf gro lnd oat ptw sdr sha sna soa tbr tna tpa tti; do
+  f=w$c.zip; [ "$c" = ana ] && f=wana_csv.zip
+  curl -fL -o "data/raw/movement/$f" "$B/$f"
+done
+D=https://www.chicagobooth.edu/boothsitecore/docs/dff/store-demos-customer-count
+curl -fL -o data/raw/demo/demo_stata.zip "$D/demo_stata.zip"
+curl -fL -o data/raw/ccount/ccount_stata.zip "$D/ccount_stata.zip"
+```
 
 ## Reproduce (run from this folder)
+
+**Before rerunning from scratch, delete `results/test_evaluation.lock`.** The repo includes the lock from our one test evaluation, and `04_evaluate_test.py` refuses to run while it exists.
 
 ```bash
 # Python environment
