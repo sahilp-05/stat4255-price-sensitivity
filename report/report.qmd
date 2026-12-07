@@ -43,7 +43,7 @@ format:
 bibliography: references.bib
 csl-hanging-indent: true
 link-citations: true
-jupyter: stat4255
+jupyter: python3
 execute:
   echo: false
   warning: false
